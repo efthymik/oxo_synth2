@@ -14,6 +14,10 @@
 
 #if SMTG_OS_MACOS
 #include "OxoSynth2EditorView.h"
+#elif defined(OXO_LINUX_EDITOR_CAIRO)
+// The alternative Linux panel (Linux_Cairo/): raw xcb, drawn with cairo. Its
+// CMake project defines OXO_LINUX_EDITOR_CAIRO; Linux_Build/ never does.
+#include "LinuxEditor.hpp"
 #elif SMTG_OS_WINDOWS || (SMTG_OS_LINUX && defined(OXO_LINUX_EDITOR))
 #include "DesktopEditor/DesktopEditor.hpp"
 #endif
@@ -144,6 +148,8 @@ tresult PLUGIN_API OxoSynth2Controller::setComponentState(IBStream *state) {
 IPlugView *PLUGIN_API OxoSynth2Controller::createView(FIDString name) {
 #if SMTG_OS_MACOS
     if (name && strcmp(name, Vst::ViewType::kEditor) == 0) return new OxoSynth2EditorView(this);
+#elif defined(OXO_LINUX_EDITOR_CAIRO)
+    if (name && strcmp(name, Vst::ViewType::kEditor) == 0) return new LinuxEditor(this);
 #elif SMTG_OS_WINDOWS || (SMTG_OS_LINUX && defined(OXO_LINUX_EDITOR))
     if (name && strcmp(name, Vst::ViewType::kEditor) == 0) return new DesktopEditor(this);
 #else

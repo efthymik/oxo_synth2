@@ -135,6 +135,21 @@ fontconfig and zlib development packages (Debian / Ubuntu:
 Settings and themes are kept in `~/.config/Oxo Music/Oxo Synth2/`, banks in
 `~/Documents/Oxo Music/Oxo Synth2/`. Details: [Linux_Build/README.md](Linux_Build/README.md).
 
+#### Alternative panel (cairo)
+
+[`Linux_Cairo/`](Linux_Cairo/README.md) is a second Linux editor: its own panel
+implementation (not the shared `DesktopEditor/`), on raw xcb instead of Xlib,
+with the menus, dialogs and the file picker drawn in the panel — no zenity, no
+kdialog, no portal, no second process. It draws through the same system cairo
+as the default editor, and uses the same engine, files and bank library.
+
+```sh
+./build_linux_cairo.sh   # builds Linux_Cairo/build/VST3/Release/OxoSynth2.vst3
+```
+
+Dependencies: the same packages, plus libxcb and libxcb-keysyms instead of
+X11. Details: [Linux_Cairo/README.md](Linux_Cairo/README.md).
+
 ### Tests
 
 ```sh
@@ -187,6 +202,7 @@ on first run. `--help` lists the options.
 | `DesktopEditor/` | The Windows and Linux editor (GDI+ panel; each platform adds its window) |
 | `Windows_Build/` | Windows VST3: CMake project, the editor's Win32 window, vendored zlib |
 | `Linux_Build/` | Linux VST3: CMake project, the editor's X11 window, GDI+ on cairo |
+| `Linux_Cairo/` | Alternative Linux editor: CMake project, xcb + its own cairo panel (in-panel menus / dialogs, no zenity / kdialog), a test host |
 | `OxoSynth2.xcodeproj`, `OxoSynth2/`, `OxoSynth2AudioUnit/` | iPad app (an "open it in a host" screen) + AUv3 extension |
 | `EngineCoreTests/` | Engine unit tests |
 | `tools/s1ref/` | Black-box harness for the original Synth1 + the measurement / fitting scripts |
