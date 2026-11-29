@@ -4,6 +4,7 @@
 #include "EditorCore/Json.hpp"
 #include "EditorCore/Trash.hpp"
 #include "EditorCore/Storage.hpp"
+#include "EngineCore/MidiLearn.hpp"
 #include "EngineCore/PatchLibrary.hpp"
 #include "OxoSynth2Identity.h"
 
@@ -58,6 +59,71 @@ uint32_t blend(uint32_t background, uint32_t foreground, float amount) {
         return uint32_t(std::lround(back * (1.f - amount) + front * amount));
     };
     return (part(16) << 16) | (part(8) << 8) | part(0);
+}
+// EngineCore/PatchLibrary.hpp `ImportPayload` (the importItems hook's text):
+// "patches=N", then "+<count> <folder>" per bank created, then
+// "!<path>: <reason>" per refusal. SynthModel.ImportOutcome and
+// DesktopEditor's parser read the same lines; the old shape was a bare
+// folder list, so a successful import of loose .sy1 files, a full Imported
+// bank and an unsupported pick all looked like "nothing happened".
+struct ImportPayload {
+    int patches = 0;
+    std::vector<std::string> banks; // the new folders
+    std::vector<std::string> refused;
+    bool empty() const { return banks.empty(); }
+};
+
+int leadingNumber(const std::string &s, size_t from) {
+    int n = 0;
+    for (size_t i = from; i < s.size() && s[i] >= '0' && s[i] <= '9'; ++i) n = n * 10 + (s[i] - '0');
+    return n;
+}
+
+// "+<count> <folder>" -> the folder (past the count and its space).
+std::string importBankPath(const std::string &line) {
+    size_t i = 1; // past '+'
+    while (i < line.size() && line[i] >= '0' && line[i] <= '9') ++i;
+    if (i < line.size() && line[i] == ' ') ++i;
+    return line.substr(i);
+}
+
+ImportPayload parseImportPayload(const std::string &payload) {
+    ImportPayload out;
+    size_t at = 0;
+    while (at < payload.size()) {
+        size_t end = payload.find('\n', at);
+        if (end == std::string::npos) end = payload.size();
+        const std::string line = payload.substr(at, end - at);
+        at = end + 1;
+        if (line.rfind("patches=", 0) == 0) {
+            out.patches = leadingNumber(line, 8);
+        } else if (!line.empty() && line[0] == '+') {
+            out.banks.push_back(importBankPath(line));
+        } else if (!line.empty() && line[0] == '!') {
+            out.refused.push_back(line.substr(1));
+        } else if (!line.empty()) {
+            out.banks.push_back(line); // an older host: a bare folder list
+        }
+    }
+    return out;
+}
+
+// SynthModel.describe: the LCD / browser header text for one import.
+std::string describeImport(const ImportPayload &out) {
+    if (out.empty()) {
+        if (!out.refused.empty()) return "nothing imported - " + out.refused.front();
+        return "nothing imported";
+    }
+    const std::string n = out.patches == 1 ? "1 patch" : std::to_string(out.patches) + " patches";
+    std::string text;
+    if (out.banks.size() == 1 && !out.banks[0].empty()) {
+        const std::string leaf = std::filesystem::path(out.banks[0]).filename().string();
+        text = "imported " + n + " into " + (leaf.empty() ? out.banks[0] : leaf);
+    } else {
+        text = "imported " + n + " into " + std::to_string(out.banks.size()) + " banks";
+    }
+    if (!out.refused.empty()) text += " (" + std::to_string(out.refused.size()) + " skipped)";
+    return text;
 }
 // ---- drawing helpers over the Canvas (cairo + the embedded text) ----
 void fill(Canvas &cr, uint32_t c, float x, float y, float w, float h) { cr.fillRect(c, x, y, w, h); }
@@ -1021,9 +1087,10 @@ void LinuxPanel::mouseDown(float x, float y, bool doubleClick) {
             return;
         }
         if (const int id = learnHit(x, y); id >= 0) {
+            // A double click clears its CC; the control stays armed (the
+            // first click of the pair armed it), like the mac / iPad editor.
+            learnSelect(id);
             if (doubleClick) {
-                // The first click of the pair armed it: the mac's double tap
-                // leaves the selection as it was.
                 if (learnCC_[size_t(id)] && hooks_ && hooks_->setMidiCC) {
                     hooks_->setMidiCC(hooks_->ctx, id, 0);
                     flashText_ = std::string("MIDI LEARN: ") +
@@ -1032,11 +1099,7 @@ void LinuxPanel::mouseDown(float x, float y, bool doubleClick) {
                     touch(lcdRect());
                 }
                 learnCC_[size_t(id)] = 0;
-                learnSelect(learnPrevTarget_);
                 touch(learnRects_[size_t(id)]);
-            } else {
-                learnPrevTarget_ = learnTarget_;
-                learnSelect(id);
             }
             return;
         }
@@ -1110,6 +1173,7 @@ void LinuxPanel::mouseDown(float x, float y, bool doubleClick) {
         dragStartY_ = y;
         dragStartValue_ = value(c.id);
         if (hooks_ && hooks_->beginEdit) hooks_->beginEdit(hooks_->ctx, c.id);
+        show(c.id); // a click alone puts "name: value" on the LCD, like the mac
         return;
     case Kind::Toggle:
     case Kind::Badge:
@@ -1281,14 +1345,15 @@ bool LinuxPanel::poll(uint64_t nowMsValue) {
         changed = true;
     }
     // SynthModel.incomingCC: every new CC is consumed (none learned while
-    // nothing is armed), CC 1..127 only; the control stays armed.
+    // nothing is armed), CC 1..119 only (s2::IsLearnableCC: 120..127 are
+    // channel mode messages hosts send by themselves); the control stays armed.
     if (midiLearn_ && hooks_ && hooks_->lastCC) {
         const int token = hooks_->lastCC(hooks_->ctx);
         if (token != lastCcToken_ && token > 0) {
             lastCcToken_ = token;
             const int cc = token & 127;
-            if (learnTarget_ >= 0 && learnTarget_ < kLearnCount && cc >= 1 && learnCC_[size_t(learnTarget_)] != cc &&
-                hooks_->setMidiCC) {
+            if (learnTarget_ >= 0 && learnTarget_ < kLearnCount && s2::IsLearnableCC(cc) &&
+                learnCC_[size_t(learnTarget_)] != cc && hooks_->setMidiCC) {
                 hooks_->setMidiCC(hooks_->ctx, learnTarget_, cc);
                 learnCC_[size_t(learnTarget_)] = cc;
                 touch(learnRects_[size_t(learnTarget_)]);
@@ -1327,6 +1392,12 @@ bool LinuxPanel::poll(uint64_t nowMsValue) {
         flashUntil_ = 0;
         flashText_.clear();
         touch(lcdRect());
+        changed = true;
+    }
+    if (importNoticeUntil_ && nowMsValue >= importNoticeUntil_) {
+        importNoticeUntil_ = 0;
+        importNotice_.clear();
+        touch({6, 34, 758, 30}); // the browser header
         changed = true;
     }
     if (bankTip_.dueAt && nowMsValue >= bankTip_.dueAt) {
@@ -1988,11 +2059,14 @@ void LinuxPanel::acceptFile() {
     }
     if (file_.selected < 0 || file_.selected >= int(file_.entries.size())) return;
     const std::string name = file_.entries[size_t(file_.selected)];
-    if (!name.empty() && name.back() == '/') { // a folder: enter it, then the user picks
+    const bool folder = !name.empty() && name.back() == '/';
+    // A folder: enter it on a double click. In Import… a folder is also the
+    // pick's target (the mac's "Import folder…"): click it, then Import.
+    if (folder && (file_.mode != FileMode::Import || name == "../")) {
         navigateTo(name == "../" ? file_.dir.parent_path() : file_.dir / name.substr(0, name.size() - 1));
         return;
     }
-    const std::filesystem::path path = file_.dir / name;
+    const std::filesystem::path path = folder ? file_.dir / name.substr(0, name.size() - 1) : file_.dir / name;
     if (file_.mode == FileMode::OpenPatch) {
         const bool ok = hooks_ && hooks_->loadPatchFile && hooks_->loadPatchFile(hooks_->ctx, path.c_str());
         closeFileDialog();
@@ -2003,10 +2077,16 @@ void LinuxPanel::acceptFile() {
     }
     if (file_.mode == FileMode::Import) {
         if (hooks_ && hooks_->importItems) {
-            const std::string added = hooks_->importItems(hooks_->ctx, path.c_str());
+            const char *imported = hooks_->importItems(hooks_->ctx, path.c_str());
+            const ImportPayload out = parseImportPayload(imported ? imported : "");
             closeFileDialog();
-            flashText_ = added.empty() ? "Nothing to import." : "imported into the library";
-            flashUntil_ = nowMs() + 3000;
+            // The counts on the LCD, the first reason there too (this panel
+            // has no message box): "imported 3 patches into Imported" /
+            // "nothing imported - <reason>", 5 s as on the mac.
+            flashText_ = describeImport(out);
+            flashUntil_ = nowMs() + 5000;
+            importNotice_ = flashText_;
+            importNoticeUntil_ = flashUntil_;
             touch(lcdRect());
             startLibraryScan();
             refreshBanks();
@@ -2061,7 +2141,7 @@ void LinuxPanel::buildLearnRects() {
 void LinuxPanel::setLearn(bool on) {
     if (on && browser_) closeBrowser(); // SynthModel.toggleLearn
     midiLearn_ = on;
-    learnTarget_ = learnPrevTarget_ = -1;
+    learnTarget_ = -1;
     if (on && hooks_) {
         if (hooks_->lastCC) lastCcToken_ = hooks_->lastCC(hooks_->ctx);
         for (int id = 0; id < kLearnCount; ++id)
@@ -2978,6 +3058,8 @@ void LinuxPanel::drawBrowser(Canvas &cr) {
     cr.rectOutline(p[kHeader], x, y, w, h, 1.5f);
     cr.fillRect(p[kHeader], x + 1, y + 1, w - 2, 27);
     cr.text(writing_ ? "Write patch" : "Banks", x + 7, y + 2, 135, 24, 12, p[kHeaderText], true);
+    if (!writing_ && !importNotice_.empty())
+        cr.text(importNotice_, x + 148, y + 2, 275, 24, 11, p[kHeaderText], false, false, true);
     if (writing_) {
         drawNameField(cr);
         darkButton(cr, p[kButton], 514, 38, 84, 20, hoveredChrome_ == 9);

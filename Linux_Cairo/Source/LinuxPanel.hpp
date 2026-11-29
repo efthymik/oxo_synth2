@@ -301,6 +301,10 @@ private:
     uint64_t knownVoiceStates_ = 0;
     std::string flashText_, bankText_;
     uint64_t flashUntil_ = 0;
+    // Last Import… result: the browser header shows it too (SynthModel's
+    // importNotice), because the browser covers the panel above the LCD.
+    std::string importNotice_;
+    uint64_t importNoticeUntil_ = 0;
     int hovered_ = -1;
     int hoveredChrome_ = 0;
     int dragId_ = -1;
@@ -355,7 +359,6 @@ private:
     static constexpr int kLearnCount = 99; // patch params (SynthModel.paramCount)
     bool midiLearn_ = false;
     int learnTarget_ = -1;
-    int learnPrevTarget_ = -1; // before a click: a double click restores it
     std::array<PanelRect, kLearnCount> learnRects_{};
     std::vector<int> learnOrder_;           // learnable ids, larger hotspots first
     std::array<int, kLearnCount> learnCC_{}; // learned CC per param (0 = none)
