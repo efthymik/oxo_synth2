@@ -21,7 +21,9 @@ the theme's display gradient, one cell per value, the current one filled.
 Behaviour follows the other editors. The UI size is **per instance** (kept in
 the host session, like the theme), and the last size picked is where a new
 instance starts — `windowsEditorWidth` in `settings.json`, shared with
-`Linux_Build/`, so switching editors keeps the size.
+`Linux_Build/`, so switching editors keeps the size. `Import…` takes a bank
+folder (click it, then Import) or .sy1 / ZIP files and reports what landed and
+what was left out on the LCD and in the browser header.
 
 ## Build
 

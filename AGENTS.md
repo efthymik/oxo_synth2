@@ -263,7 +263,8 @@ by CMake (major*65536 + minor*256 + patch, 65536 = 1.0); the iPad plist
   Its size is per instance like the theme (`oxo.editorZoom` in the session;
   settings.json `windowsEditorWidth`, shared with `Linux_Build/`, = where a
   new instance starts; the host's frame resize counts once the editor has
-  settled).
+  settled). Its Import… takes a folder (click it, then Import) or files and
+  reports `ImportPayload` on the LCD and in the browser header.
   `HostTest/` = the SDK editorhost with its run loop fixed + `xsend` / `xgrab`.
 - `docs/images/` — README pictures (`synth2_preview.jpg`).
 - `third_party/` — submodules `vst3sdk` v3.8.1_build_84 (MIT) +
