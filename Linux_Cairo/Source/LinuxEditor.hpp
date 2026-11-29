@@ -65,6 +65,21 @@ private:
     std::unique_ptr<LinuxPanel> panel_;
     std::unique_ptr<RunLoop> runLoop_;
     x11::View view_;
+    // The editor's size: a zoom is the width at 100% display scale (770 =
+    // 100%, what the size menu shows). Each instance keeps its own in the
+    // session (hooks editorZoom, like the theme); the user's last one
+    // (settings.json) is only where a new instance starts. Both follow the
+    // user's resizes (menu, the host's frame), never a size the host imposes.
+    int zoomWidth_ = 0;           // this instance's zoom
+    int requestedZoom_ = 0;       // the zoom a menu pick asked for (hosts may round its width)
+    int requestedZoomWidth_ = -1; // its width: an editor-initiated resize, saved at once
+    int pendingSizeSave_ = -1;    // the host's frame resized us: saved once it stops
+    uint64_t pendingSizeSaveAt_ = 0;
+    uint64_t sizeSettledAt_ = 0; // the opening onSize calls are the host's default, not the user's
+    static Steinberg::ViewRect sizedRect(int zoomWidth);
+    void saveZoomWidth(int zoomWidth); // a user resize: this instance's zoom + the user's last one
+    void pinSessionZoom() const;       // zoomWidth_ into the session
+    void savePendingSize(bool now);
     // The static layer (panel without values) and the composed image, both at
     // device size (cairo ARGB32 images); canvas_ draws into the latter.
     cairo_surface_t *staticSurface_ = nullptr;

@@ -260,6 +260,10 @@ by CMake (major*65536 + minor*256 + patch, 65536 = 1.0); the iPad plist
   `ModuleEntry`, `ModuleExit` (`vst3.map`, `local: *`, `--exclude-libs,ALL`;
   static `-static-libgcc -static-libstdc++`). Every host entry point runs
   inside `guard()`; menus, dialogs and the file picker are drawn in-panel.
+  Its size is per instance like the theme (`oxo.editorZoom` in the session;
+  settings.json `windowsEditorWidth`, shared with `Linux_Build/`, = where a
+  new instance starts; the host's frame resize counts once the editor has
+  settled).
   `HostTest/` = the SDK editorhost with its run loop fixed + `xsend` / `xgrab`.
 - `docs/images/` — README pictures (`synth2_preview.jpg`).
 - `third_party/` — submodules `vst3sdk` v3.8.1_build_84 (MIT) +
