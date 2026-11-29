@@ -18,6 +18,11 @@ and its separators and borders must stay visible in every palette. The value
 pick lists (effect / delay / chorus types, LFO shapes) are the mac's `TypeMenu`:
 the theme's display gradient, one cell per value, the current one filled.
 
+Behaviour follows the other editors. The UI size is **per instance** (kept in
+the host session, like the theme), and the last size picked is where a new
+instance starts — `windowsEditorWidth` in `settings.json`, shared with
+`Linux_Build/`, so switching editors keeps the size.
+
 ## Build
 
 Root of the repo, after `git submodule update --init --recursive`:

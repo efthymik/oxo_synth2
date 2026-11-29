@@ -2,8 +2,8 @@
 
 #include "OxoSynth2VST3/source/OxoSynth2Controller.h"
 #include "OxoSynth2Identity.h"
-#include "EditorCore/Settings.hpp"
 #include "EditorCore/Storage.hpp"
+#include "Windows_Build/Source/WindowsZoomSettings.hpp"
 #include "pluginterfaces/base/funknownimpl.h"
 #include "pluginterfaces/gui/iplugview.h"
 
@@ -11,13 +11,11 @@
 #include <X11/keysym.h> // the X key symbols the editor maps
 
 #include <algorithm>
-#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,6 +31,11 @@ constexpr uint64_t kPollMs = 33;
 constexpr uint32_t kDoubleClickMs = 400;
 constexpr float kDoubleClickPixels = 3.f;
 constexpr int kMinWidth = 578, kMaxWidth = 2310; // 75 % .. 300 % of the 770-px design
+// A host resize (its window frame dragged) counts only once the editor has
+// settled: the opening onSize calls are the host's own default, not the
+// user's. Saved once the drag stops (or on close).
+constexpr uint64_t kSizeSettleMs = 1000;
+constexpr uint64_t kSizeSaveDelayMs = 400;
 
 // Nothing may throw into the host: a DAW whose event loop unwinds through a
 // plugin is a DAW crash. Every host-facing entry point runs inside this.
@@ -52,20 +55,6 @@ void guard(const char *what, F &&body) {
 uint64_t nowMs() {
     using namespace std::chrono;
     return uint64_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
-}
-
-// The editor's zoom preference: key "linuxEditorWidth" of the per-user
-// settings.json, the same shape as the Windows port's "windowsEditorWidth".
-int LoadEditorWidth() {
-    const std::optional<std::string> token = settings::Load(storage::Root(), "linuxEditorWidth");
-    if (!token) return int(LinuxPanel::kDesignWidth);
-    int width = 0;
-    const char *end = token->data() + token->size();
-    const auto result = std::from_chars(token->data(), end, width);
-    if (result.ec != std::errc{} || result.ptr != end || (*token)[0] < '0' || (*token)[0] > '9' ||
-        width < kMinWidth || width > kMaxWidth)
-        return int(LinuxPanel::kDesignWidth);
-    return width;
 }
 } // namespace
 
@@ -105,12 +94,20 @@ struct LinuxEditor::RunLoop {
 
 LinuxEditor::LinuxEditor(OxoSynth2Controller *controller)
     : CPluginView(nullptr), controller_(controller) {
-    const int width = LoadEditorWidth();
-    rect = ViewRect(0, 0, width, (Steinberg::int32)std::lround(width * (double)LinuxPanel::kDesignHeight /
-                                                               LinuxPanel::kDesignWidth));
     if (controller_) hooks_ = controller_->MakeHooks();
+    // Like the palette: the session's size, else the last one the user
+    // picked, pinned to the session (the same rule as DesktopEditor).
+    const int32_t session = hooks_.editorZoom ? hooks_.editorZoom(hooks_.ctx) : 0;
+    if (session > 0) {
+        zoomWidth_ = std::clamp(int(std::lround(double(LinuxPanel::kDesignWidth) * session / OXO_EDITOR_ZOOM_100)),
+                                kMinWidth, kMaxWidth);
+    } else {
+        zoomWidth_ = winzoom::LoadWidth(storage::Root(), int(LinuxPanel::kDesignWidth), kMinWidth, kMaxWidth);
+        pinSessionZoom();
+    }
+    rect = sizedRect(zoomWidth_);
     panel_ = std::make_unique<LinuxPanel>(&hooks_);
-    panel_->setViewWidth(width);
+    panel_->setViewWidth(zoomWidth_);
 }
 
 LinuxEditor::~LinuxEditor() {
@@ -122,6 +119,29 @@ LinuxEditor::~LinuxEditor() {
 LinuxEditor::RunLoop &LinuxEditor::runLoop() {
     if (!runLoop_) runLoop_ = std::make_unique<RunLoop>();
     return *runLoop_;
+}
+
+ViewRect LinuxEditor::sizedRect(int zoomWidth) {
+    return ViewRect(0, 0, zoomWidth,
+                    (Steinberg::int32)std::lround(zoomWidth * (double)LinuxPanel::kDesignHeight / LinuxPanel::kDesignWidth));
+}
+
+void LinuxEditor::saveZoomWidth(int zoomWidth) {
+    zoomWidth_ = zoomWidth;
+    winzoom::SaveWidth(storage::Root(), zoomWidth, kMinWidth, kMaxWidth);
+    pinSessionZoom();
+}
+
+void LinuxEditor::pinSessionZoom() const {
+    if (hooks_.setEditorZoom)
+        hooks_.setEditorZoom(hooks_.ctx,
+                             int32_t(std::lround(double(zoomWidth_) * OXO_EDITOR_ZOOM_100 / LinuxPanel::kDesignWidth)));
+}
+
+void LinuxEditor::savePendingSize(bool now) {
+    if (pendingSizeSave_ < 0 || (!now && nowMs() < pendingSizeSaveAt_)) return;
+    saveZoomWidth(pendingSizeSave_);
+    pendingSizeSave_ = -1;
 }
 
 tresult PLUGIN_API LinuxEditor::isPlatformTypeSupported(FIDString type) {
@@ -138,10 +158,23 @@ tresult PLUGIN_API LinuxEditor::checkSizeConstraint(ViewRect *r) {
 
 tresult PLUGIN_API LinuxEditor::onSize(ViewRect *newSize) {
     if (!newSize) return kInvalidArgument;
+    const bool changed = newSize->getWidth() != rect.getWidth();
     rect = *newSize;
+    panel_->setViewWidth(rect.getWidth());
     guard("onSize", [this] {
         if (view_.isOpen()) view_.resize(rect.getWidth(), rect.getHeight());
     });
+    // A zoom requested in this editor is stored at once (the host may round
+    // its width by a pixel). A host resize counts only once the editor has
+    // settled (the user dragging the host's frame), only when the width
+    // changed, and is saved when it stops (or on close).
+    if (requestedZoomWidth_ >= 0 && std::abs(requestedZoomWidth_ - rect.getWidth()) <= 1) {
+        requestedZoomWidth_ = -1;
+        pendingSizeSave_ = -1;
+    } else if (changed && view_.isOpen() && nowMs() >= sizeSettledAt_) {
+        pendingSizeSave_ = rect.getWidth();
+        pendingSizeSaveAt_ = nowMs() + kSizeSaveDelayMs;
+    }
     return kResultTrue;
 }
 
@@ -153,6 +186,9 @@ void LinuxEditor::attachedBody() {
     if (!systemWindow || view_.isOpen()) return;
     if (!view_.open(reinterpret_cast<uintptr_t>(systemWindow), rect.getWidth(), rect.getHeight(), this))
         return; // open() logged the cause
+    // The host's own onSize calls during the open are its default, not the
+    // user's: a host resize counts only after this.
+    sizeSettledAt_ = nowMs() + kSizeSettleMs;
     // Text needs the connection for the desktop's Xft settings (hinting,
     // subpixel); the panel draws nothing before this point.
     text::init(view_.connection());
@@ -172,6 +208,7 @@ void LinuxEditor::attachedBody() {
 }
 
 void LinuxEditor::removedFromParent() {
+    savePendingSize(true); // the host's last resize, if it never stopped
     runLoop_.reset(); // unregisters before the connection goes
     view_.close();
     releaseSurfaces();
@@ -412,14 +449,23 @@ void LinuxEditor::tickBody() {
     if (!view_.isOpen()) return;
     // A UI size picked in the logo menu: the host owns the window size, so ask
     // it to resize (the mac's resize callback, the Windows requestWidth).
+    // Stored at once: this instance's zoom in the session and the user's last
+    // size in settings.json; a host that rounds the width is accepted by
+    // onSize without a second save.
     if (const int width = panel_->takeRequestedWidth(); width > 0 && plugFrame) {
-        ViewRect wanted(0, 0, width, 0);
+        requestedZoom_ = std::clamp(width, kMinWidth, kMaxWidth);
+        ViewRect wanted = sizedRect(requestedZoom_);
         checkSizeConstraint(&wanted);
-        if (plugFrame->resizeView(this, &wanted) == kResultOk)
-            settings::Save(storage::Root(), "linuxEditorWidth", std::to_string(wanted.getWidth()));
+        requestedZoomWidth_ = wanted.getWidth();
+        if (plugFrame->resizeView(this, &wanted) == kResultOk) {
+            saveZoomWidth(requestedZoom_);
+        } else {
+            requestedZoomWidth_ = -1;
+        }
     }
     view_.pump(); // input first: an event may change what has to be drawn
     const uint64_t now = nowMs();
+    savePendingSize(false); // the host's frame drag stopped
     if (now - lastPoll_ >= kPollMs) {
         lastPoll_ = now;
         panel_->poll(now);
