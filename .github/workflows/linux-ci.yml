@@ -1,0 +1,36 @@
+# Linux CI: manual build/test of the alternative xcb + cairo editor in an
+# Ubuntu 20.04 container (the old glibc floor). No release or publishing.
+name: Linux CI
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Build and test Linux_Cairo in Ubuntu 20.04
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/src" \
+            -w /src \
+            ubuntu:20.04 \
+            bash /src/.github/scripts/linux-ci-20.04.sh
+
+      - name: Upload Linux_Cairo bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OxoSynth2-linux-x86_64-cairo
+          path: dist/linux-ci/OxoSynth2-linux-x86_64-cairo.tar.gz
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
