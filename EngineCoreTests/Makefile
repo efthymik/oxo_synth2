@@ -7,6 +7,8 @@ SRCS := $(wildcard *.cpp)
 LIBS := -lz
 ifeq ($(shell uname),Darwin)
 LIBS += -framework CoreFoundation
+else
+LIBS += -pthread
 endif
 HDRS := $(wildcard *.hpp) $(wildcard ../EngineCore/*.hpp) ../EditorCore/Json.hpp ../EditorCore/State.hpp ../EditorCore/Settings.hpp ../EditorCore/Themes.hpp ../EditorCore/UpdateCheck.hpp \
         ../Windows_Build/Source/WindowsZoomSettings.hpp \

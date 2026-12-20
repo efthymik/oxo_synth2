@@ -17,7 +17,7 @@ add-apt-repository -y ppa:ubuntu-toolchain-r/test
 apt-get update
 apt-get install -y \
     libxcb1-dev libxcb-keysyms1-dev libcairo2-dev \
-    libfreetype6-dev libfontconfig1-dev zlib1g-dev \
+    libfreetype6-dev libfontconfig1-dev zlib1g-dev zip \
     gcc-11 g++-11
 
 cd /tmp
